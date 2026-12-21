@@ -1,7 +1,10 @@
 'use client';
 import { useSelectTheme } from '@/app/styles/select';
 import { formatGraphLabel, timeOptions } from '@/app/utils/graph';
+<<<<<<< HEAD
 import { fetcher as swrFetcher } from '@/app/utils/fetcher'
+=======
+>>>>>>> main
 import { LagGraphResponse, TimeAggregateType } from '@/grpc_generated/route';
 import { useTheme } from '@/lib/AppTheme';
 import { BarLoader } from '@/lib/BarLoader';

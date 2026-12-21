@@ -1,6 +1,7 @@
 package connpostgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,11 +12,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/PeerDB-io/peerdb/flow/connectors/postgres/ddl"
 	"github.com/PeerDB-io/peerdb/flow/connectors/utils"
 	"github.com/PeerDB-io/peerdb/flow/generated/protos"
+	"github.com/PeerDB-io/peerdb/flow/internal"
 	"github.com/PeerDB-io/peerdb/flow/pkg/common"
 	pkg_pg "github.com/PeerDB-io/peerdb/flow/pkg/postgres"
-	"github.com/PeerDB-io/peerdb/flow/shared"
 )
 
 func (c *PostgresConnector) ValidateCheck(ctx context.Context) error {
@@ -28,7 +30,7 @@ func (c *PostgresConnector) ValidateCheck(ctx context.Context) error {
 		return err
 	}
 
-	if pgversion < shared.POSTGRES_12 {
+	if pgversion < pkg_pg.POSTGRES_12 {
 		return fmt.Errorf("postgres must be of PG12 or above. Current version: %d", pgversion)
 	}
 	return nil
@@ -40,6 +42,7 @@ func (c *PostgresConnector) CheckSourceTables(
 	tableMappings []*protos.TableMapping,
 	pubName string,
 	noCDC bool,
+	ctidSnapshotTables map[string]struct{},
 ) error {
 	if c.conn == nil {
 		return fmt.Errorf("check tables: conn is nil")
@@ -48,26 +51,34 @@ func (c *PostgresConnector) CheckSourceTables(
 	// Check that we can select from all tables
 	tableArr := make([]string, 0, len(tableNames))
 	var missingTables []common.QualifiedTable
+	var tables []*common.QualifiedTable
 	for idx, parsedTable := range tableNames {
 		var row pgx.Row
 		tableArr = append(tableArr, fmt.Sprintf(`(%s::text,%s::text)`,
 			utils.QuoteLiteral(parsedTable.Namespace), utils.QuoteLiteral(parsedTable.Table)))
 
 		selectedColumnsStr := "*"
+		var selectedColumns []string
 		if excludedColumns := tableMappings[idx].Exclude; len(excludedColumns) != 0 {
-			selectedColumns, err := c.GetSelectedColumns(ctx, parsedTable, excludedColumns)
+			var err error
+			selectedColumns, err = c.GetSelectedColumns(ctx, parsedTable, excludedColumns)
 			if err != nil {
 				return fmt.Errorf("failed to get selected columns for SELECT check: %w", err)
 			}
-
+		}
+		if _, ok := ctidSnapshotTables[tableMappings[idx].SourceTableIdentifier]; ok {
+			tables = append(tables, parsedTable)
+		}
+		if len(selectedColumns) != 0 {
 			for i, col := range selectedColumns {
 				selectedColumns[i] = common.QuoteIdentifier(col)
 			}
 
 			selectedColumnsStr = strings.Join(selectedColumns, ", ")
 		}
+		// Even LIMIT 0 plans and locks descendants without ONLY.
 		if err := c.conn.QueryRow(ctx,
-			fmt.Sprintf("SELECT %s FROM %s LIMIT 0", selectedColumnsStr, parsedTable),
+			fmt.Sprintf("SELECT %s FROM ONLY %s LIMIT 0", selectedColumnsStr, parsedTable),
 		).Scan(&row); err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == pgerrcode.UndefinedTable {
 				missingTables = append(missingTables, *parsedTable)
@@ -78,6 +89,9 @@ func (c *PostgresConnector) CheckSourceTables(
 	}
 	if len(missingTables) > 0 {
 		return common.NewSourceTablesMissingError(missingTables)
+	}
+	if err := pkg_pg.CheckChildTablesReadable(ctx, c.conn, tables); err != nil {
+		return err
 	}
 
 	if pubName != "" && !noCDC {
@@ -90,8 +104,18 @@ func (c *PostgresConnector) CheckSourceTables(
 			return fmt.Errorf("error while checking for publication existence: %w", err)
 		}
 
-		if !alltables {
-			// Check if tables belong to publication
+		if alltables {
+			pgVersion, err := c.MajorVersion(ctx)
+			if err != nil {
+				return err
+			}
+			if err := pkg_pg.CheckTablesNotExcludedFromPublication(ctx, c.conn, pgVersion, pubName, tableNames); err != nil {
+				return err
+			}
+		} else if explicit, err := c.allTablesExplicitlyInPublication(ctx, pubName, tableNames); err != nil {
+			return err
+		} else if !explicit {
+			// Let PostgreSQL resolve indirect membership and report exactly which tables are missing.
 			tableStr := strings.Join(tableArr, ",")
 
 			rows, err := c.conn.Query(
@@ -127,23 +151,51 @@ func (c *PostgresConnector) CheckSourceTables(
 	return nil
 }
 
+// ctidSnapshotTables resolves partition keys like the snapshot flow and GetQRepPartitions do.
+func (c *PostgresConnector) ctidSnapshotTables(
+	ctx context.Context, cfg *protos.FlowConnectionConfigsCore,
+) (map[string]struct{}, error) {
+	if !cfg.DoInitialSnapshot {
+		return nil, nil
+	}
+	defaults, err := c.GetDefaultPartitionKeyForTables(ctx, &protos.GetDefaultPartitionKeyForTablesInput{
+		TableMappings: cfg.TableMappings,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get default partition keys: %w", err)
+	}
+	tables := make(map[string]struct{})
+	for _, tm := range cfg.TableMappings {
+		partitionKey := cmp.Or(tm.PartitionKey, defaults.TableDefaultPartitionKeyMapping[tm.SourceTableIdentifier])
+		// a single partition is read in full through the parent
+		if partitionKey == ctidColumnName && cfg.SnapshotNumPartitionsOverride != 1 {
+			tables[tm.SourceTableIdentifier] = struct{}{}
+		}
+	}
+	return tables, nil
+}
+
 func (c *PostgresConnector) CheckReplicationPermissions(ctx context.Context, username string) error {
 	if c.conn == nil {
 		return fmt.Errorf("check replication permissions: conn is nil")
 	}
 
-	// check wal_level
-	var walLevel string
-	if err := c.conn.QueryRow(ctx, "SHOW wal_level").Scan(&walLevel); err != nil {
+	serverVersion, err := pkg_pg.GetMajorVersion(ctx, c.conn)
+	if err != nil {
+		return fmt.Errorf("failed to get server version: %w", err)
+	}
+
+	inRecovery, err := c.IsInRecovery(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to check if Postgres is in recovery: %w", err)
+	}
+
+	if err := pkg_pg.CheckWalLevel(ctx, c.conn); err != nil {
 		return err
 	}
 
-	if walLevel != "logical" {
-		return fmt.Errorf("wal_level is not logical")
-	}
-
 	var replicationRes bool
-	err := c.conn.QueryRow(ctx, "SELECT rolreplication FROM pg_roles WHERE rolname = $1", username).Scan(&replicationRes)
+	err = c.conn.QueryRow(ctx, "SELECT rolreplication FROM pg_roles WHERE rolname = $1", username).Scan(&replicationRes)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			c.logger.Warn("No rows in pg_roles for user. Skipping rolereplication check",
@@ -176,15 +228,8 @@ func (c *PostgresConnector) CheckReplicationPermissions(ctx context.Context, use
 		return fmt.Errorf("max_wal_senders must be at least 2")
 	}
 
-	serverVersion, err := shared.GetMajorVersion(ctx, c.conn)
-	if err != nil {
-		return fmt.Errorf("failed to get server version: %w", err)
-	}
-
-	if recoveryRes, err := c.IsInRecovery(ctx); err != nil {
-		return fmt.Errorf("failed to check if Postgres is in recovery: %w", err)
-	} else if recoveryRes {
-		if serverVersion < shared.POSTGRES_16 {
+	if inRecovery {
+		if serverVersion < pkg_pg.POSTGRES_16 {
 			return fmt.Errorf("cannot create replication slots on a standby server with version <16")
 		}
 
@@ -217,13 +262,41 @@ func (c *PostgresConnector) CheckReplicationConnectivity(ctx context.Context, en
 	return conn.Close(ctx)
 }
 
+// Avoid expanding pg_publication_tables when every input is an explicit ordinary table.
+// Partitions depend on publish_via_partition_root, and FOR ALL TABLES entries can be exclusions (PG 19).
+// Each input matches at most one (publication, relation) pair, even when the input contains duplicates.
+func (c *PostgresConnector) allTablesExplicitlyInPublication(
+	ctx context.Context, pubName string, tables []*common.QualifiedTable,
+) (bool, error) {
+	if len(tables) == 0 {
+		return false, nil
+	}
+	schemas := make([]string, len(tables))
+	names := make([]string, len(tables))
+	for i, table := range tables {
+		schemas[i], names[i] = table.Namespace, table.Table
+	}
+
+	var explicit bool
+	err := c.conn.QueryRow(ctx, `
+		SELECT count(*) = cardinality($2::text[])
+		FROM unnest($2::text[], $3::text[]) AS t(schemaname, tablename)
+		JOIN pg_catalog.pg_namespace n ON n.nspname = t.schemaname
+		JOIN pg_catalog.pg_class c ON c.relnamespace = n.oid AND c.relname = t.tablename
+		JOIN pg_catalog.pg_publication_rel pr ON pr.prrelid = c.oid
+		JOIN pg_catalog.pg_publication p ON p.oid = pr.prpubid
+		WHERE p.pubname = $1 AND NOT p.puballtables
+		  AND c.relkind = 'r' AND NOT c.relispartition`, pubName, schemas, names).Scan(&explicit)
+	return explicit, err
+}
+
 func (c *PostgresConnector) CheckPublicationCreationPermissions(ctx context.Context, srcTableNames []string) error {
 	pubName := "_peerdb_tmp_test_publication_" + common.RandomString(5)
 	if err := c.CreatePublication(ctx, srcTableNames, pubName); err != nil {
 		return err
 	}
 
-	if _, err := c.conn.Exec(ctx, "DROP PUBLICATION "+pubName); err != nil {
+	if _, err := c.conn.Exec(ctx, "DROP PUBLICATION "+common.QuoteIdentifier(pubName)); err != nil {
 		return fmt.Errorf("failed to drop publication: %v", err)
 	}
 	return nil
@@ -244,6 +317,7 @@ func (c *PostgresConnector) ValidateMirrorSource(ctx context.Context, cfg *proto
 	}
 
 	sourceTables := make([]*common.QualifiedTable, 0, len(cfg.TableMappings))
+	sourceTableIdentifiers := make([]string, 0, len(cfg.TableMappings))
 	for _, tableMapping := range cfg.TableMappings {
 		parsedTable, parseErr := common.ParseTableIdentifier(tableMapping.SourceTableIdentifier)
 		if parseErr != nil {
@@ -251,15 +325,25 @@ func (c *PostgresConnector) ValidateMirrorSource(ctx context.Context, cfg *proto
 		}
 
 		sourceTables = append(sourceTables, parsedTable)
+		sourceTableIdentifiers = append(sourceTableIdentifiers, tableMapping.SourceTableIdentifier)
+	}
+
+	ctidSnapshotTables, err := c.ctidSnapshotTables(ctx, cfg)
+	if err != nil {
+		return err
 	}
 
 	pubName := cfg.PublicationName
 	// Check source tables before the publication, for better errors
-	if err := c.CheckSourceTables(ctx, sourceTables, cfg.TableMappings, pubName, noCDC); err != nil {
+	if err := c.CheckSourceTables(ctx, sourceTables, cfg.TableMappings, pubName, noCDC, ctidSnapshotTables); err != nil {
 		return fmt.Errorf("provided source tables invalidated: %w", err)
 	}
 
-	if pubName == "" && !noCDC {
+	if noCDC {
+		return nil
+	}
+
+	if pubName == "" {
 		srcTableNames := make([]string, 0, len(sourceTables))
 		for _, srcTable := range sourceTables {
 			srcTableNames = append(srcTableNames, srcTable.String())
@@ -270,6 +354,9 @@ func (c *PostgresConnector) ValidateMirrorSource(ctx context.Context, cfg *proto
 		}
 	}
 
+	if cfg.GetPostgresCdcConfig().GetReplicateDdl() {
+		return ddl.CheckCapture(ctx, c.conn, sourceTableIdentifiers)
+	}
 	return nil
 }
 
@@ -282,8 +369,34 @@ func (c *PostgresConnector) ValidateMirrorDestination(
 		return nil // no need to validate schema for resync, as we will create or replace the tables
 	}
 
-	if cfg.System == protos.TypeSystem_PG && cfg.Env["PEERDB_PG_AUTOMATED_SCHEMA_DUMP"] == "true" {
-		return nil // pg_dump will create the schema and tables on the destination
+	// Normalize relies on MERGE (Postgres 15+) to keep unchanged TOAST values. The older
+	// INSERT ... ON CONFLICT fallback writes NULL over them (or fails on NOT NULL columns),
+	// so new mirrors must not target older versions. Resyncs return above so existing
+	// mirrors on older destinations keep working.
+	pgVersion, err := c.MajorVersion(ctx)
+	if err != nil {
+		return fmt.Errorf("failed to get destination Postgres version: %w", err)
+	}
+	if pgVersion < pkg_pg.POSTGRES_15 {
+		return fmt.Errorf("destination Postgres version %d is not supported, Postgres 15 or later is required "+
+			"so that unchanged TOAST values are preserved during CDC", pgVersion/10000)
+	}
+
+	if cfg.System == protos.TypeSystem_PG {
+		schemaDump, err := internal.PeerDBPGAutomatedSchemaDump(ctx, cfg.Env)
+		if err != nil {
+			return err
+		}
+		if schemaDump {
+			// pg_dump creates destination tables under source names
+			for _, tm := range cfg.TableMappings {
+				if tm.SourceTableIdentifier != tm.DestinationTableIdentifier {
+					return fmt.Errorf("automated schema dump cannot map %s to %s, disable PEERDB_PG_AUTOMATED_SCHEMA_DUMP to rename tables",
+						tm.SourceTableIdentifier, tm.DestinationTableIdentifier)
+				}
+			}
+			return nil
+		}
 	}
 
 	customTypeMapping, err := c.fetchCustomTypeMapping(ctx)
@@ -328,9 +441,19 @@ func (c *PostgresConnector) ValidateMirrorDestination(
 		}
 
 		if cfg.DoInitialSnapshot {
-			// Check if destination table already has rows
-			if err := pkg_pg.CheckTableEmpty(ctx, c.conn, dstTableIdentifier); err != nil {
+			parsedDst, err := common.ParseTableIdentifier(dstTableIdentifier)
+			if err != nil {
+				return fmt.Errorf("invalid destination table identifier %s: %w", dstTableIdentifier, err)
+			}
+			// snapshot upserts into extension tables, which come prepopulated
+			extensionPkey, err := pkg_pg.ExtensionTablePrimaryKey(ctx, c.conn, *parsedDst)
+			if err != nil {
 				return err
+			}
+			if len(extensionPkey) == 0 {
+				if err := pkg_pg.CheckTableEmpty(ctx, c.conn, dstTableIdentifier); err != nil {
+					return err
+				}
 			}
 		}
 

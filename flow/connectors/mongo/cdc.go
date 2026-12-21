@@ -65,7 +65,19 @@ type ChangeEvent struct {
 	ClusterTime              bson.Timestamp `bson:"clusterTime"`
 }
 
-const mongoClockOffsetTTL = time.Hour
+const (
+	mongoClockOffsetTTL = time.Hour
+
+	// defaultNoEventTimeout determines how long a batch waits for its first event before it persists
+	// the post-batch resume token and reopens a new change stream. In rare cases, such as the
+	// resharding of another collection in a sharded cluster, the first server reply can take
+	// much longer because the server must scan a large volume of unrelated reshard entries. To avoid
+	// getting stuck retrying the same offset, the timeout grows exponentially (1h, 2h, 4h, ...) up to
+	// maxNoEventTimeout; and once the resume token moves past the previously recorded offset, the
+	// timeout resets to defaultNoEventTimeout.
+	defaultNoEventTimeout = time.Hour
+	maxNoEventTimeout     = 48 * time.Hour
+)
 
 // getMongoClockOffset returns the cached difference between the source server
 // clock and this process's clock.
@@ -293,6 +305,7 @@ type encodedMongoEvent struct {
 	destinationTableName string
 	documentKey          bson.Raw
 	commitTimeNanos      int64
+	clusterTime          bson.Timestamp
 }
 
 // decodeEvent is spun up by PullRecordsWorkerPool in separate goroutines, up to
@@ -422,6 +435,7 @@ func (c *MongoConnector) PullRecords(
 	req *model.PullRecordsRequest[model.RecordItems],
 ) error {
 	defer req.RecordStream.Close()
+	ctx = withCommandLogging(ctx)
 
 	var alerter *alerting.Alerter
 	if catalogPool.Pool != nil {
@@ -435,12 +449,21 @@ func (c *MongoConnector) PullRecords(
 
 	changeStreamOpts := options.ChangeStream().
 		SetComment("PeerDB changeStream for mirror " + req.FlowJobName).
-		SetFullDocument(options.UpdateLookup).
 		// batchSize=0 only affects the initial aggregate response, so Watch returns
 		// immediately without blocking on the initial cursor establishment. Subsequent
 		// getMore calls fall back to the server default (up to 16 MiB per batch).
 		// https://www.mongodb.com/docs/manual/reference/method/cursor.batchSize/
 		SetBatchSize(0)
+
+	// By default, the change stream looks up each update's document server-side.
+	fullDocumentMode := options.UpdateLookup
+	if c.clientUpdateLookup {
+		// Collections with changeStreamPreAndPostImages get the post-image for free. Updates without one
+		// (option disabled, or pre-image expired) arrive with fullDocument: null and are looked up client-side.
+		fullDocumentMode = options.WhenAvailable
+	}
+	changeStreamOpts.SetFullDocument(fullDocumentMode)
+	c.logger.Info("[mongo] change stream full document mode", slog.String("mode", string(fullDocumentMode)))
 
 	if preimageTables := tablesWithDeletePreimage(req.TableNameMapping, c.excludedOps); len(preimageTables) > 0 {
 		// whenAvailable, never required: a pre-image can be missing even for a collection that has
@@ -500,7 +523,7 @@ func (c *MongoConnector) PullRecords(
 		}
 	}()
 
-	var recordCount uint32
+	var recordCount, updatesWithoutPostImage uint32
 	var deltaBytesProcessed, cumulativeBytesProcessed atomic.Int64
 	var receiveTime, processTime, parallelProcessTime, addRecordTime atomic.Int64
 	pullStart := time.Now()
@@ -524,6 +547,10 @@ func (c *MongoConnector) PullRecords(
 			slog.Int64("bytes", cumulativeBytesProcessed.Load()),
 			slog.Int("channelLen", req.RecordStream.ChannelLen()),
 			slog.Float64("elapsedMinutes", time.Since(pullStart).Minutes()))
+		if updatesWithoutPostImage > 0 {
+			c.logger.Info("[mongo] update events without a post-image were looked up client-side",
+				slog.Uint64("count", uint64(updatesWithoutPostImage)))
+		}
 	}()
 	// Structured ingestion is a per-table setting: resolve each structured table's projector once,
 	// against the table schema persisted at setup. Decode workers share the projectors, which is safe
@@ -548,6 +575,15 @@ func (c *MongoConnector) PullRecords(
 	workerPool := concurrency.PullRecordsWorkerPool[encodedMongoEvent, []model.Record[model.RecordItems], string]{
 		Concurrency: c.numDecodeWorkers,
 		ChunkSize:   pullRecordsItemsChunkSize,
+		Prepare: func(ctx context.Context, events []encodedMongoEvent) error {
+			if !c.clientUpdateLookup {
+				return nil
+			}
+			bytes, err := c.hydrateUpdateEvents(ctx, events)
+			deltaBytesProcessed.Add(bytes)
+			cumulativeBytesProcessed.Add(bytes)
+			return err
+		},
 		WorkerFunc: func(events []encodedMongoEvent) ([]model.Record[model.RecordItems], error) {
 			decodeStart := time.Now()
 			defer func() {
@@ -564,9 +600,10 @@ func (c *MongoConnector) PullRecords(
 		},
 	}
 	workerPool.Init(ctx)
-	// before the first record arrives, we wait for up to an hour before resetting context timeout
+	// before the first record arrives, we wait for up to noEventTimeout before resetting context timeout
 	// after the first record arrives, we switch to configured idleTimeout
-	timeoutCtx, cancelTimeout := context.WithTimeout(ctx, time.Hour)
+	noEventTimeout := defaultNoEventTimeout
+	timeoutCtx, cancelTimeout := context.WithTimeout(ctx, noEventTimeout)
 
 	reportBytesShutdown := common.Interval(ctx, time.Second*10, func() {
 		read := deltaBytesProcessed.Swap(0)
@@ -597,19 +634,23 @@ func (c *MongoConnector) PullRecords(
 		req.RecordStream.UpdateLatestCheckpointText(text)
 		return text
 	}
-	checkpointToCatalog := func() {
+	checkpointToCatalog := func() string {
 		text := checkpoint()
 		if text == "" {
-			return
+			return ""
 		}
 		if err := c.metadataStore.SetLastOffset(ctx, req.FlowJobName, model.CdcCheckpoint{Text: text}); err != nil {
 			c.logger.Error("failed to persist resume token", slog.String("resumeToken", text), slog.Any("error", err))
 		}
+		return text
 	}
 
 	incrementRecordCount := func() {
 		recordCount += 1
 		if recordCount == 1 {
+			// rows sit in workerPool until a chunk fills or the batch ends, so AddRecord is too late to
+			// mark when the first row was received
+			req.RecordStream.MarkFirstRowReceived(time.Now())
 			timeoutCtx, cancelTimeout = context.WithTimeout(ctx, req.IdleTimeout) //nolint:gosec // G118: cancelTimeout called in defer
 		}
 		if recordCount%50000 == 0 {
@@ -635,7 +676,7 @@ func (c *MongoConnector) PullRecords(
 
 		// reset context timeout
 		cancelTimeout()
-		timeoutCtx, cancelTimeout = context.WithTimeout(ctx, time.Hour)
+		timeoutCtx, cancelTimeout = context.WithTimeout(ctx, noEventTimeout)
 
 		// reset worker pool. Wait() has already been called on this workerPool.
 		workerPool.Init(ctx)
@@ -693,7 +734,15 @@ func (c *MongoConnector) PullRecords(
 				// when no events arrived in this batch, still advance offset to the PostBatchResumeToken.
 				// it's safe to persist to catalog since no records were handed off to the sync workflow,
 				// so there's no in-flight data we could skip past by advancing the offset.
-				checkpointToCatalog()
+				checkpointText := checkpointToCatalog()
+				if checkpointText == req.LastOffset.Text {
+					noEventTimeout = min(2*noEventTimeout, maxNoEventTimeout)
+					c.logger.Warn("[mongo] no server reply within the no-event timeout",
+						slog.Duration("noEventTimeout", noEventTimeout),
+						slog.Duration("elapsed", time.Since(pullStart)))
+				} else {
+					noEventTimeout = defaultNoEventTimeout
+				}
 				// DeadlineExceeded errors are deemed not recoverable/resumable, so we have to create a new change stream instance
 				if err := recreateChangeStream(false); err != nil {
 					return fmt.Errorf("failed to recreate change stream: %w", err)
@@ -769,6 +818,10 @@ func (c *MongoConnector) PullRecords(
 			sourceTableName:      sourceTableName,
 			destinationTableName: destinationTableName,
 			commitTimeNanos:      commitTimeNanos,
+			clusterTime:          changeEvent.ClusterTime,
+		}
+		if c.clientUpdateLookup && event.operationType == operationTypeUpdate && event.maybeFullDocument == nil {
+			updatesWithoutPostImage++
 		}
 		switch event.operationType {
 		case operationTypeInsert, operationTypeReplace, operationTypeUpdate, operationTypeDelete:
@@ -938,7 +991,9 @@ func (c *MongoConnector) EnsurePullability(ctx context.Context, req *protos.Ensu
 	return nil, nil
 }
 
-func (c *MongoConnector) ExportTxSnapshot(context.Context, string, map[string]string) (*protos.ExportTxSnapshotOutput, any, error) {
+func (c *MongoConnector) ExportTxSnapshot(
+	context.Context, string, []*protos.TableMapping, map[string]string,
+) (*protos.ExportTxSnapshotOutput, any, error) {
 	return nil, nil, nil
 }
 

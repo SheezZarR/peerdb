@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"strings"
 
 	"github.com/jackc/pgerrcode"
@@ -19,6 +18,7 @@ import (
 	"github.com/PeerDB-io/peerdb/flow/internal"
 	"github.com/PeerDB-io/peerdb/flow/model"
 	"github.com/PeerDB-io/peerdb/flow/pkg/common"
+	pkg_pg "github.com/PeerDB-io/peerdb/flow/pkg/postgres"
 	"github.com/PeerDB-io/peerdb/flow/shared"
 	"github.com/PeerDB-io/peerdb/flow/shared/exceptions"
 )
@@ -49,8 +49,6 @@ const (
 	updateMetadataForNormalizeRecordsSQL = "UPDATE %s.%s SET normalize_batch_id=$1 WHERE mirror_job_name=$2"
 	setSessionReplicaRoleSQL             = "SET LOCAL session_replication_role = 'replica'"
 
-	getDistinctDestinationTableNamesSQL = `SELECT DISTINCT _peerdb_destination_table_name FROM %s.%s WHERE
-	_peerdb_batch_id=$1`
 	getTableNameToUnchangedToastColsSQL = `SELECT _peerdb_destination_table_name,
 	ARRAY_AGG(DISTINCT _peerdb_unchanged_toast_columns) FROM %s.%s WHERE
 	_peerdb_batch_id=$1 AND _peerdb_record_type!=2 GROUP BY _peerdb_destination_table_name`
@@ -58,38 +56,38 @@ const (
 		SELECT r.*,_peerdb_record_type,_peerdb_unchanged_toast_columns, _peerdb_timestamp,
 		RANK() OVER (PARTITION BY %s ORDER BY _peerdb_timestamp DESC) AS _peerdb_rank
 		FROM %s.%s, jsonb_to_record(_peerdb_data) AS r(%s)
-		WHERE _peerdb_batch_id = $1 AND _peerdb_destination_table_name = $2
+		WHERE _peerdb_batch_id = $1 AND _peerdb_destination_table_name = $2%s
 	)
 	MERGE INTO %s dst
 	USING (SELECT %s,_peerdb_record_type,_peerdb_unchanged_toast_columns
 		FROM src_rank WHERE _peerdb_rank=1 ORDER BY _peerdb_timestamp) src
 	ON %s
 	WHEN NOT MATCHED AND src._peerdb_record_type!=2 THEN
-	INSERT (%s) VALUES (%s) %s
+	INSERT (%s)%s VALUES (%s) %s
 	WHEN MATCHED AND src._peerdb_record_type=2 THEN %s`
 	mergeStatementSQL = `WITH src_rank AS (
 		SELECT _peerdb_data,_peerdb_record_type,_peerdb_unchanged_toast_columns, _peerdb_timestamp,
 		RANK() OVER (PARTITION BY %s ORDER BY _peerdb_timestamp DESC) AS _peerdb_rank
-		FROM %s.%s WHERE _peerdb_batch_id = $1 AND _peerdb_destination_table_name=$2
+		FROM %s.%s WHERE _peerdb_batch_id = $1 AND _peerdb_destination_table_name=$2%s
 	)
 	MERGE INTO %s dst
 	USING (SELECT %s,_peerdb_record_type,_peerdb_unchanged_toast_columns
 		FROM src_rank WHERE _peerdb_rank=1 ORDER BY _peerdb_timestamp) src
 	ON %s
 	WHEN NOT MATCHED AND src._peerdb_record_type!=2 THEN
-	INSERT (%s) VALUES (%s) %s
+	INSERT (%s)%s VALUES (%s) %s
 	WHEN MATCHED AND src._peerdb_record_type=2 THEN %s`
 	fallbackUpsertStatementSQL = `WITH src_rank AS (
 		SELECT _peerdb_data,_peerdb_record_type,_peerdb_unchanged_toast_columns,
 		RANK() OVER (PARTITION BY %s ORDER BY _peerdb_timestamp DESC) AS _peerdb_rank
-		FROM %s.%s WHERE _peerdb_batch_id=$1 AND _peerdb_destination_table_name=$2
+		FROM %s.%s WHERE _peerdb_batch_id=$1 AND _peerdb_destination_table_name=$2%s
 	)
-	INSERT INTO %s (%s) SELECT %s FROM src_rank WHERE _peerdb_rank=1 AND _peerdb_record_type!=2
-	ON CONFLICT (%s) DO UPDATE SET %s`
+	INSERT INTO %s (%s)%s SELECT %s FROM src_rank WHERE _peerdb_rank=1 AND _peerdb_record_type!=2
+	ON CONFLICT (%s) DO %s`
 	fallbackDeleteStatementSQL = `WITH src_rank AS (
 		SELECT _peerdb_data,_peerdb_record_type,_peerdb_unchanged_toast_columns,
 		RANK() OVER (PARTITION BY %s ORDER BY _peerdb_timestamp DESC) AS _peerdb_rank
-		FROM %s.%s WHERE _peerdb_batch_id=$1 AND _peerdb_destination_table_name=$2
+		FROM %s.%s WHERE _peerdb_batch_id=$1 AND _peerdb_destination_table_name=$2%s
 	)
 	%s src_rank WHERE %s AND src_rank._peerdb_rank=1 AND src_rank._peerdb_record_type=2`
 
@@ -300,19 +298,19 @@ func getSlotInfo(
 	peerdbManagedOnly bool,
 	customSlotNames []string,
 ) ([]*protos.SlotInfo, error) {
-	pgversion, err := shared.GetMajorVersion(ctx, conn)
+	pgversion, err := pkg_pg.GetMajorVersion(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
 	walStatusSelect := "prs.wal_status"
 	safeWalSizeSelect := "prs.safe_wal_size"
-	if pgversion < shared.POSTGRES_13 {
+	if pgversion < pkg_pg.POSTGRES_13 {
 		walStatusSelect = "'unknown'"
 		safeWalSizeSelect = "NULL::bigint"
 	}
 
 	ldwMBSelect := "NULL::bigint"
-	if pgversion >= shared.POSTGRES_13 {
+	if pgversion >= pkg_pg.POSTGRES_13 {
 		ldwMBSelect = `(
 			SELECT (pg_size_bytes(setting || COALESCE(unit,'')) / 1024 / 1024)::bigint
 			FROM pg_settings WHERE name='logical_decoding_work_mem'
@@ -326,7 +324,7 @@ func getSlotInfo(
 		NULL::bigint
 	`
 	statsJoin := ""
-	if pgversion >= shared.POSTGRES_14 {
+	if pgversion >= pkg_pg.POSTGRES_14 {
 		statsSelect = `
 			EXTRACT(EPOCH FROM psrs.stats_reset)::bigint,
 			psrs.spill_txns,
@@ -556,11 +554,12 @@ func (c *PostgresConnector) CreatePublication(
 		return fmt.Errorf("[publication-creation] error checking Postgres version: %w", err)
 	}
 	var pubViaRootString string
-	if pgversion >= shared.POSTGRES_13 {
+	if pgversion >= pkg_pg.POSTGRES_13 {
 		pubViaRootString = " WITH(publish_via_partition_root=true)"
 	}
 	// Create the publication to help filter changes only for the given tables
-	stmt := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s%s", publication, tableNameString, pubViaRootString)
+	stmt := fmt.Sprintf("CREATE PUBLICATION %s FOR TABLE %s%s",
+		common.QuoteIdentifier(publication), tableNameString, pubViaRootString)
 	if _, err = c.execWithLogging(ctx, stmt); err != nil {
 		c.logger.Warn("error creating publication", slog.String("publication", publication), slog.Any("error", err))
 		return fmt.Errorf("error creating publication %s: %w", publication, err)
@@ -631,7 +630,7 @@ func (c *PostgresConnector) createSlotAndPublication(
 				return model.SetupReplicationResult{}, fmt.Errorf("[slot] error checking if in recovery: %w", err)
 			}
 
-			if pgversion >= shared.POSTGRES_17 && !isInRecovery {
+			if pgversion >= pkg_pg.POSTGRES_17 && !isInRecovery {
 				optionsString = " (FAILOVER 'true')"
 			}
 		}
@@ -654,14 +653,14 @@ func (c *PostgresConnector) createSlotAndPublication(
 				Conn:             nil,
 				SlotName:         res.SlotName,
 				SnapshotName:     "",
-				SupportsTIDScans: pgversion >= shared.POSTGRES_13,
+				SupportsTIDScans: pgversion >= pkg_pg.POSTGRES_13,
 			}, nil
 		}
 		return model.SetupReplicationResult{
 			Conn:             conn,
 			SlotName:         res.SlotName,
 			SnapshotName:     res.SnapshotName,
-			SupportsTIDScans: pgversion >= shared.POSTGRES_13,
+			SupportsTIDScans: pgversion >= pkg_pg.POSTGRES_13,
 		}, nil
 	} else {
 		c.logger.Info("Replication slot already exists", slog.String("slot", slot))
@@ -785,9 +784,9 @@ func (c *PostgresConnector) jobMetadataExists(ctx context.Context, jobName strin
 	return result.Bool, nil
 }
 
-func (c *PostgresConnector) MajorVersion(ctx context.Context) (shared.PGVersion, error) {
+func (c *PostgresConnector) MajorVersion(ctx context.Context) (pkg_pg.PGVersion, error) {
 	if c.pgVersion == 0 {
-		pgVersion, err := shared.GetMajorVersion(ctx, c.conn)
+		pgVersion, err := pkg_pg.GetMajorVersion(ctx, c.conn)
 		if err != nil {
 			return 0, err
 		}
@@ -807,33 +806,6 @@ func (c *PostgresConnector) updateSyncMetadata(ctx context.Context, flowJobName 
 	}
 
 	return nil
-}
-
-func (c *PostgresConnector) getDistinctTableNamesInBatch(
-	ctx context.Context,
-	flowJobName string,
-	currentBatchID int64,
-	tableToSchema map[string]*protos.TableSchema,
-) ([]string, error) {
-	rawTableIdentifier := getRawTableIdentifier(flowJobName)
-
-	rows, err := c.conn.Query(ctx, fmt.Sprintf(getDistinctDestinationTableNamesSQL, c.metadataSchema,
-		rawTableIdentifier), currentBatchID)
-	if err != nil {
-		return nil, fmt.Errorf("error while retrieving table names for normalization: %w", err)
-	}
-
-	destinationTableNames, err := pgx.CollectRows[string](rows, pgx.RowTo)
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan row: %w", err)
-	}
-	return slices.DeleteFunc(destinationTableNames, func(name string) bool {
-		if _, ok := tableToSchema[name]; !ok {
-			c.logger.Warn("table not found in table to schema mapping", "table", name)
-			return true
-		}
-		return false
-	}), nil
 }
 
 func (c *PostgresConnector) getTableNametoUnchangedCols(
@@ -889,6 +861,14 @@ const DefaultSlotPrefix = "peerflow_slot_"
 
 func GetDefaultSlotName(jobName string) string {
 	return DefaultSlotPrefix + jobName
+}
+
+// GetSlotName returns the replication slot that a flow uses: its custom slot if it has one, otherwise the default one.
+func GetSlotName(jobName string, customSlotName string) string {
+	if customSlotName != "" {
+		return customSlotName
+	}
+	return GetDefaultSlotName(jobName)
 }
 
 func GetDefaultPublicationName(jobName string) string {

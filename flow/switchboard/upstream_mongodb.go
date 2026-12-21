@@ -39,7 +39,7 @@ type MongoUpstream struct {
 
 // NewMongoUpstream creates a new MongoDB upstream connection
 func NewMongoUpstream(ctx context.Context, config *protos.MongoConfig, database string) (*MongoUpstream, error) {
-	conn, err := connmongo.NewMongoConnector(ctx, config)
+	conn, err := connmongo.NewMongoConnector(ctx, nil, config)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (u *MongoUpstream) Cancel(ctx context.Context) error {
 	currentOpCmd := bson.D{
 		{Key: "currentOp", Value: 1},
 		{Key: "$ownOps", Value: true},
-		{Key: "comment", Value: u.commentTag},
+		{Key: "command.comment", Value: u.commentTag},
 	}
 
 	adminDB := u.conn.Client().Database("admin")

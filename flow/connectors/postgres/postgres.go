@@ -54,8 +54,10 @@ type PostgresConnector struct {
 	clockOffset            time.Duration
 	replLock               sync.Mutex
 	closeLock              sync.Mutex
-	pgVersion              shared.PGVersion
-	cdcStoreEnabled        bool
+	pgVersion              pkg_pg.PGVersion
+	// the destination of the mirror this connector pulls CDC for, when it's a source
+	cdcDestinationType protos.DBType
+	cdcStoreEnabled    bool
 }
 
 func NewPostgresConnectorWithCDCDestination(
@@ -131,6 +133,9 @@ func newPostgresConnector(
 	connConfig.Config.RuntimeParams["idle_in_transaction_session_timeout"] = "0"
 	connConfig.Config.RuntimeParams["statement_timeout"] = "0"
 	connConfig.Config.RuntimeParams["DateStyle"] = "ISO, DMY"
+	connConfig.Config.RuntimeParams["IntervalStyle"] = "postgres"
+	connConfig.Config.RuntimeParams["extra_float_digits"] = "3"
+	connConfig.Config.RuntimeParams["xmloption"] = "content"
 	// Required for QueryExecModeSimpleProtocol, which is set in some places while querying;
 	// pgx refuses simple protocol when the server reports standard_conforming_strings=off.
 	connConfig.Config.RuntimeParams["standard_conforming_strings"] = "on"
@@ -202,10 +207,11 @@ func newPostgresConnector(
 		metadataSchema:         metadataSchema,
 		replLock:               sync.Mutex{},
 		pgVersion:              0,
-		typeMap:                pgtype.NewMap(),
+		typeMap:                shared.NewPostgresTypeMap(),
 		rdsAuth:                rdsAuth,
 		cloudSQLDialer:         cloudSQLDialer,
 		cdcStoreEnabled:        cdcStoreEnabled,
+		cdcDestinationType:     destinationType,
 	}
 
 	tunnel.StartKeepalive(context.Background(), func() {

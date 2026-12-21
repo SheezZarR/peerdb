@@ -1,6 +1,7 @@
 package connbigquery
 
 import (
+	"math"
 	"math/big"
 	"testing"
 	"time"
@@ -489,6 +490,78 @@ func TestQValueFromBigQueryValue(t *testing.T) {
 		assert.JSONEq(t, `{"name":"alice","created":"2024-01-02","metadata":{"active":true}}`, v.Value().(string))
 	})
 
+	t.Run("record JSON keeps schema field order", func(t *testing.T) {
+		field := &bigquery.FieldSchema{
+			Name: "record_col", Type: bigquery.RecordFieldType,
+			Schema: bigquery.Schema{
+				{Name: "b", Type: bigquery.IntegerFieldType},
+				{Name: "a", Type: bigquery.RecordFieldType, Schema: bigquery.Schema{
+					{Name: "z", Type: bigquery.StringFieldType},
+					{Name: "y", Type: bigquery.StringFieldType},
+				}},
+			},
+		}
+		f := BigQueryFieldToQField(field)
+		v, err := qvalueFromBigQueryValue(f, []bigquery.Value{
+			int64(1), []bigquery.Value{"z", "y"},
+		}, field)
+		require.NoError(t, err)
+		assert.Equal(t, `{"b":1,"a":{"z":"z","y":"y"}}`, v.Value().(string)) //nolint:testifylint // exact match: JSONEq ignores key order
+	})
+
+	t.Run("record JSON encodes non-finite floats like TO_JSON_STRING", func(t *testing.T) {
+		field := &bigquery.FieldSchema{
+			Name: "record_col", Type: bigquery.RecordFieldType,
+			Schema: bigquery.Schema{
+				{Name: "nan", Type: bigquery.FloatFieldType},
+				{Name: "pos_inf", Type: bigquery.FloatFieldType},
+				{Name: "neg_inf", Type: bigquery.FloatFieldType},
+				{Name: "finite", Type: bigquery.FloatFieldType},
+				{Name: "values", Type: bigquery.FloatFieldType, Repeated: true},
+			},
+		}
+		f := BigQueryFieldToQField(field)
+		v, err := qvalueFromBigQueryValue(f, []bigquery.Value{
+			math.NaN(), math.Inf(1), math.Inf(-1), 1.5, []bigquery.Value{math.NaN(), 2.25},
+		}, field)
+		require.NoError(t, err)
+		require.Equal(t, //nolint:testifylint // exact match: JSONEq ignores key order
+			`{"nan":"NaN","pos_inf":"Infinity","neg_inf":"-Infinity","finite":1.5,"values":["NaN",2.25]}`,
+			v.Value().(string))
+	})
+
+	t.Run("array record encodes NaN in nested float", func(t *testing.T) {
+		field := &bigquery.FieldSchema{
+			Name: "event_params", Type: bigquery.RecordFieldType, Repeated: true,
+			Schema: bigquery.Schema{
+				{Name: "key", Type: bigquery.StringFieldType},
+				{Name: "value", Type: bigquery.RecordFieldType, Schema: bigquery.Schema{
+					{Name: "double_value", Type: bigquery.FloatFieldType},
+				}},
+			},
+		}
+		f := BigQueryFieldToQField(field)
+		v, err := qvalueFromBigQueryValue(f, []bigquery.Value{
+			[]bigquery.Value{"k", []bigquery.Value{math.NaN()}},
+		}, field)
+		require.NoError(t, err)
+		require.Equal(t, types.QValueArrayString{Val: []string{`{"key":"k","value":{"double_value":"NaN"}}`}}, v)
+	})
+
+	t.Run("record JSON names unnamed fields instead of dropping them", func(t *testing.T) {
+		field := &bigquery.FieldSchema{
+			Name: "record_col", Type: bigquery.RecordFieldType,
+			Schema: bigquery.Schema{
+				{Type: bigquery.IntegerFieldType},
+				{Type: bigquery.StringFieldType},
+			},
+		}
+		f := BigQueryFieldToQField(field)
+		v, err := qvalueFromBigQueryValue(f, []bigquery.Value{int64(1), "a"}, field)
+		require.NoError(t, err)
+		assert.Equal(t, `{"_field_1":1,"_field_2":"a"}`, v.Value().(string)) //nolint:testifylint // exact match: JSONEq ignores key order
+	})
+
 	t.Run("record JSON recursively preserves BigQuery logical types", func(t *testing.T) {
 		field := &bigquery.FieldSchema{
 			Name: "record_col", Type: bigquery.RecordFieldType,
@@ -616,8 +689,7 @@ func TestQValueFromBigQueryValue(t *testing.T) {
 			f := qfield(bigquery.JSONFieldType, true, 0, 0)
 			v, err := convert(f, []bigquery.Value{`{"n":18446744073709551615}`, `[1,true]`})
 			require.NoError(t, err)
-			jsonValue := v.(types.QValueJSON)
-			assert.True(t, jsonValue.IsArray)
+			jsonValue := v.(types.QValueArrayJSON)
 			assert.JSONEq(t, `[{"n":18446744073709551615},[1,true]]`, jsonValue.Val)
 		})
 

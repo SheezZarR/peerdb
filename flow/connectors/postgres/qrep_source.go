@@ -21,11 +21,15 @@ import (
 	"github.com/PeerDB-io/peerdb/flow/model"
 	"github.com/PeerDB-io/peerdb/flow/otel_metrics"
 	"github.com/PeerDB-io/peerdb/flow/pkg/common"
+	pkg_pg "github.com/PeerDB-io/peerdb/flow/pkg/postgres"
 	"github.com/PeerDB-io/peerdb/flow/shared"
 	"github.com/PeerDB-io/peerdb/flow/shared/exceptions"
 )
 
-const ctidColumnName = "ctid"
+const (
+	ctidColumnName         = "ctid"
+	sourceSchemaColumnName = "_peerdb_source_schema"
+)
 
 type QRepPullSink interface {
 	ExecuteQueryWithTx(context.Context, *QRepQueryExecutor, pgx.Tx, string, ...any) (int64, int64, error)
@@ -81,59 +85,15 @@ func (c *PostgresConnector) GetDefaultPartitionKeyForTables(
 ) (*protos.GetDefaultPartitionKeyForTablesOutput, error) {
 	c.logger.Info("Evaluating if tables can perform parallel load")
 
-	output := &protos.GetDefaultPartitionKeyForTablesOutput{
-		TableDefaultPartitionKeyMapping: make(map[string]string, len(input.TableMappings)),
+	tables := make([]string, 0, len(input.TableMappings))
+	for _, tm := range input.TableMappings {
+		tables = append(tables, tm.SourceTableIdentifier)
 	}
-
-	pgVersion, err := shared.GetMajorVersion(ctx, c.conn)
+	keys, err := pkg_pg.DefaultSnapshotPartitionKeys(ctx, c.conn, c.logger, tables)
 	if err != nil {
-		return nil, fmt.Errorf("failed to determine server version: %w", err)
+		return nil, err
 	}
-	supportsTidScans := pgVersion >= shared.POSTGRES_14
-
-	if supportsTidScans {
-		for _, tm := range input.TableMappings {
-			output.TableDefaultPartitionKeyMapping[tm.SourceTableIdentifier] = ctidColumnName
-		}
-	}
-
-	if !supportsTidScans {
-		// older versions fall back to full table partitions anyway; nothing more to do
-		c.logger.Warn("Postgres version does not support TID scans, falling back to full table partitions")
-		return output, nil
-	}
-
-	var hasTimescale bool
-	if err := c.conn.QueryRow(ctx,
-		"SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'timescaledb')").Scan(&hasTimescale); err != nil {
-		return nil, fmt.Errorf("failed to check for timescaledb extension: %w", err)
-	}
-	if !hasTimescale {
-		return output, nil
-	}
-
-	// compressed hypertables cannot do ctid scans, so disable for them
-	// NOTE: it appears that the hypercore "TAM" may give us access to ctid scans, but that's to be removed in Timescale 2.22
-	rows, err := c.conn.Query(ctx, `SELECT DISTINCT hypertable_schema, hypertable_name
-		FROM timescaledb_information.chunks
-		WHERE is_compressed='t';`)
-	if err != nil {
-		return nil, fmt.Errorf("query compressed hypertables: %w", err)
-	}
-	var schema, name string
-	if _, err := pgx.ForEachRow(rows, []any{&schema, &name}, func() error {
-		if _, ok := output.TableDefaultPartitionKeyMapping[fmt.Sprintf("%s.%s", schema, name)]; ok {
-			table := fmt.Sprintf("%s.%s", schema, name)
-			delete(output.TableDefaultPartitionKeyMapping, table)
-			c.logger.Warn("table is a compressed hypertable, falling back to full table partition",
-				slog.String("table", table))
-		}
-		return nil
-	}); err != nil {
-		return nil, fmt.Errorf("failed to get compressed hypertables: %w", err)
-	}
-
-	return output, nil
+	return &protos.GetDefaultPartitionKeyForTablesOutput{TableDefaultPartitionKeyMapping: keys}, nil
 }
 
 func (c *PostgresConnector) setTransactionSnapshot(ctx context.Context, tx pgx.Tx, snapshot string) error {
@@ -211,22 +171,12 @@ func (c *PostgresConnector) getPartitions(
 		partitionParams.numPartitions = computedNumPartitions
 	}
 
-	isCTIDWatermarkCol := config.WatermarkColumn == ctidColumnName
-	hasPartitionOverride := config.NumPartitionsOverride > 0 // backwards-compatibility with old behavior
-	hasCTIDOverride, err := internal.PeerDBPostgresApplyCtidBlockPartitioning(ctx, config.Env)
-	if err != nil {
-		c.logger.Warn("failed to get CTID partitioning config", slog.Any("error", err))
-	}
-
 	var partitionFunc PartitioningFunc
 	var partitionFuncName string
-	switch {
-	case isCTIDWatermarkCol && (hasCTIDOverride || hasPartitionOverride):
+	switch config.WatermarkColumn {
+	case ctidColumnName:
 		partitionFunc = CTIDBlockPartitioningFunc
 		partitionFuncName = "CTIDBlockPartitioningFunc"
-	case hasPartitionOverride:
-		partitionFunc = MinMaxRangePartitioningFunc
-		partitionFuncName = "MinMaxRangePartitioningFunc"
 	default:
 		partitionFunc = NTileBucketPartitioningFunc
 		partitionFuncName = "NTileBucketPartitioningFunc"
@@ -385,7 +335,7 @@ func corePullQRepRecords(
 	if partition.FullTablePartition {
 		c.logger.Info("pulling full table partition", partitionIdLog)
 		executor, err := c.NewQRepQueryExecutorSnapshot(ctx, config.Env, config.Version, config.SnapshotName,
-			config.FlowJobName, partition.PartitionId)
+			config.FlowJobName, partition.PartitionId, config.Flags, config.Columns)
 		if err != nil {
 			return 0, 0, fmt.Errorf("failed to create query executor: %w", err)
 		}
@@ -398,7 +348,11 @@ func corePullQRepRecords(
 	}
 
 	if len(partition.ChildTableRanges) > 0 {
-		return pullChildTableRanges(c, ctx, config, partition, sink, selectedColumns)
+		projectChildSchema, err := c.shouldProjectChildSchema(ctx, config, parsedSrcTable)
+		if err != nil {
+			return 0, 0, err
+		}
+		return pullChildTableRanges(c, ctx, config, partition, sink, selectedColumns, projectChildSchema)
 	}
 
 	c.logger.Info("Obtained ranges for partition for PullQRepStream", partitionIdLog)
@@ -457,7 +411,8 @@ func corePullQRepRecords(
 	}
 
 	executor, err := c.NewQRepQueryExecutorSnapshot(
-		ctx, config.Env, config.Version, config.SnapshotName, config.FlowJobName, partition.PartitionId)
+		ctx, config.Env, config.Version, config.SnapshotName, config.FlowJobName, partition.PartitionId,
+		config.Flags, config.Columns)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to create query executor: %w", err)
 	}
@@ -474,6 +429,23 @@ func corePullQRepRecords(
 	return numRecords, numBytes, nil
 }
 
+func (c *PostgresConnector) shouldProjectChildSchema(
+	ctx context.Context,
+	config *protos.QRepConfig,
+	table *common.QualifiedTable,
+) (bool, error) {
+	if enabled, err := internal.PeerDBPostgresSourceSchemaFromInheritanceChild(ctx, config.Env); err != nil || !enabled {
+		return false, err
+	}
+	var isInheritanceParent bool
+	if err := c.conn.QueryRow(ctx,
+		"SELECT relkind = 'r' AND relhassubclass FROM pg_catalog.pg_class WHERE oid = $1::regclass", table.String(),
+	).Scan(&isInheritanceParent); err != nil {
+		return false, fmt.Errorf("failed to check whether %s is an inheritance parent: %w", table, err)
+	}
+	return isInheritanceParent, nil
+}
+
 // pullChildTableRanges executes one query per ChildTableRange entry,
 // building a query directly for each child table, and accumulates results.
 func pullChildTableRanges(
@@ -483,11 +455,13 @@ func pullChildTableRanges(
 	partition *protos.QRepPartition,
 	sink QRepPullSink,
 	selectedColumns string,
+	shouldProjectChildSchema bool,
 ) (int64, int64, error) {
 	partitionIdLog := slog.String(string(shared.PartitionIDKey), partition.PartitionId)
 
 	executor, err := c.NewQRepQueryExecutorSnapshot(
-		ctx, config.Env, config.Version, config.SnapshotName, config.FlowJobName, partition.PartitionId)
+		ctx, config.Env, config.Version, config.SnapshotName, config.FlowJobName, partition.PartitionId,
+		config.Flags, config.Columns)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to create query executor: %w", err)
 	}
@@ -501,9 +475,15 @@ func pullChildTableRanges(
 			return 0, 0, fmt.Errorf("failed to parse child table %s: %w", child.Table, err)
 		}
 
+		childSelectedColumns := selectedColumns
+		if shouldProjectChildSchema {
+			childSelectedColumns += ", " + utils.QuoteLiteral(parsedChild.Namespace) + "::text AS " +
+				common.QuoteIdentifier(sourceSchemaColumnName)
+		}
+
 		// ONLY excludes rows from child tables, ensuring we don't double-count inherited rows.
 		query := fmt.Sprintf("SELECT %s FROM ONLY %s WHERE %s BETWEEN $1 AND $2",
-			selectedColumns, parsedChild.String(), quotedWatermarkColumn)
+			childSelectedColumns, parsedChild.String(), quotedWatermarkColumn)
 
 		rangeStart := pgtype.TID{
 			BlockNumber:  child.Start,
@@ -576,7 +556,7 @@ func pullXminRecordStream(
 	}
 
 	executor, err := c.NewQRepQueryExecutorSnapshot(ctx, config.Env, config.Version, config.SnapshotName,
-		config.FlowJobName, partition.PartitionId)
+		config.FlowJobName, partition.PartitionId, config.Flags, config.Columns)
 	if err != nil {
 		return 0, 0, 0, fmt.Errorf("failed to create query executor: %w", err)
 	}

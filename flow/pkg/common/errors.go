@@ -1,6 +1,7 @@
 package common
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -17,11 +18,15 @@ const (
 	ErrorInfoReasonSourceTableMissing     = "SOURCE_TABLE_MISSING"
 	ErrorInfoReasonTablesNotInPublication = "TABLES_NOT_IN_PUBLICATION"
 	ErrorInfoReasonSourceValidationFailed = "SOURCE_VALIDATION_FAILED"
+	ErrorInfoReasonSourceConnectionFailed = "SOURCE_CONNECTION_FAILED"
+	ErrorInfoReasonUnderMaintenance       = "UNDER_MAINTENANCE"
 
 	ErrorMetadataOffendingField = "offendingField"
 	ErrorMetadataPublication    = "publication"
 	ErrorMetadataTableCount     = "tableCount"
 )
+
+var ErrUnderMaintenance = errors.New("PeerDB is under maintenance. Please retry in a few minutes")
 
 type SourceTablesMissingError struct {
 	Tables []QualifiedTable
@@ -46,6 +51,20 @@ func NewTablesNotInPublicationError(publication string, tables []QualifiedTable)
 
 func (e *TablesNotInPublicationError) Error() string {
 	return fmt.Sprintf("tables not in publication %q: %s", e.Publication, formatTablesForError(e.Tables))
+}
+
+type ChildTablesNotReadableError struct {
+	Tables []QualifiedTable
+}
+
+func NewChildTablesNotReadableError(tables []QualifiedTable) *ChildTablesNotReadableError {
+	return &ChildTablesNotReadableError{Tables: tables}
+}
+
+func (e *ChildTablesNotReadableError) Error() string {
+	return fmt.Sprintf("missing permissions on %d child tables (%s). The initial load reads them directly and they "+
+		"don't inherit the parent's grants, please grant SELECT on each and USAGE on their schemas",
+		len(e.Tables), formatTablesForError(e.Tables))
 }
 
 func formatTablesForError(tables []QualifiedTable) string {
