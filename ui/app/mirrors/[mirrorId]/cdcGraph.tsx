@@ -1,6 +1,7 @@
 'use client';
 import { useSelectTheme } from '@/app/styles/select';
 import { formatGraphLabel, timeOptions } from '@/app/utils/graph';
+import { fetcher as swrFetcher } from '@/app/utils/fetcher'
 import { TimeAggregateType } from '@/grpc_generated/route';
 import { useTheme } from '@/lib/AppTheme';
 import { BarLoader } from '@/lib/BarLoader';
@@ -82,7 +83,8 @@ export default function CdcGraph({ mirrorName }: CdcGraphProps) {
       flowJobName: mirrorName,
       aggregateType,
     };
-    const res = await fetch('/api/v1/mirrors/cdc/graph', {
+
+    const res = await swrFetcher('/api/v1/mirrors/cdc/graph', {
       method: 'POST',
       cache: 'no-store',
       body: JSON.stringify(req),

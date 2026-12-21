@@ -19,6 +19,7 @@ import {
   serviceTypeSchemaMap,
   slackConfigType,
 } from './validation';
+import { fetcher } from '../utils/fetcher'
 
 export type ServiceType = 'slack' | 'email';
 
@@ -221,11 +222,15 @@ export function NewConfig(alertProps: AlertConfigProps) {
       },
     };
 
+    // TODO: replace with proper fetcher
     startTransition(async () => {
-      const createRes = await fetch('/api/v1/alerts/config', {
-        method: 'POST',
-        body: JSON.stringify(alertConfigProtoReq),
-      });
+      const createRes = await fetcher(
+        '/api/v1/alerts/config', 
+        {
+          method: 'POST',
+          body: JSON.stringify(alertConfigProtoReq),
+        }
+      );
 
       if (!createRes.ok) {
         notifyErr('Something went wrong. Please try again');

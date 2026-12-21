@@ -4,9 +4,10 @@ import {
   Script,
 } from '@/grpc_generated/route';
 import { notifyErr } from '../utils/notify';
+import { fetcher } from '../utils/fetcher'
 
 export async function HandleAddScript(script: Script) {
-  const addScriptRes = await fetch('/api/v1/scripts', {
+  const addScriptRes = await fetcher('/api/v1/scripts', {
     method: 'POST',
     body: JSON.stringify({
       script: {
@@ -26,7 +27,7 @@ export async function HandleAddScript(script: Script) {
 
 export async function GetScriptById(scriptId: string) {
   try {
-    const scriptByIdRes = await fetch(`/api/v1/scripts/${scriptId}`);
+    const scriptByIdRes = await fetcher(`/api/v1/scripts/${scriptId}`);
     const scriptRes: GetScriptsResponse = await scriptByIdRes.json();
     if (!scriptRes) {
       notifyErr('Script not found');
@@ -42,7 +43,7 @@ export async function GetScriptById(scriptId: string) {
 }
 
 export async function HandleEditScript(script: Script) {
-  const editScriptRes = await fetch('/api/v1/scripts', {
+  const editScriptRes = await fetcher('/api/v1/scripts', {
     method: 'POST',
     body: JSON.stringify({
       script,
@@ -58,7 +59,7 @@ export async function HandleEditScript(script: Script) {
 }
 
 export async function DeleteScript(scriptId: number) {
-  const deleteScriptRes = await fetch(`/api/v1/scripts/${scriptId}`, {
+  const deleteScriptRes = await fetcher(`/api/v1/scripts/${scriptId}`, {
     method: 'DELETE',
   });
   if (!deleteScriptRes.ok) {

@@ -13,6 +13,7 @@ import { SearchField } from '@/lib/SearchField';
 import { TextField } from '@/lib/TextField';
 import { useEffect, useMemo, useState } from 'react';
 import { notifyErr } from '../utils/notify';
+import { fetcher } from '../utils/fetcher'
 
 function ApplyModeIconWithTooltip({ applyMode }: { applyMode: number }) {
   const tooltipText = useMemo(() => {
@@ -104,7 +105,8 @@ function DynamicSettingItem({
       return;
     }
     const updatedSetting = { ...setting, value: newValue };
-    await fetch('/api/v1/dynamic_settings', {
+    // TODO: replace with proper fetcher
+    await fetcher('/api/v1/dynamic_settings', {
       method: 'POST',
       body: JSON.stringify(updatedSetting),
     });
@@ -198,7 +200,7 @@ export default function SettingsPage() {
 
   const fetchSettings = async () => {
     try {
-      const response = await fetch('/api/v1/dynamic_settings');
+      const response = await fetcher('/api/v1/dynamic_settings');
       const data = await response.json();
       setSettings(data);
     } catch (error) {

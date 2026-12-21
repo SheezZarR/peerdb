@@ -16,6 +16,7 @@ import { Table, TableCell, TableRow } from '@/lib/Table';
 import moment from 'moment';
 import { useCallback, useEffect, useState } from 'react';
 import { RowDataFormatter } from './rowsDisplay';
+import { fetcher } from '@/app/utils/fetcher'
 
 type SyncStatusTableProps = { mirrorName: string };
 
@@ -66,7 +67,8 @@ export function SyncStatusTable({ mirrorName }: SyncStatusTableProps) {
         afterId: afterId,
         ascending,
       };
-      const res = await fetch('/api/v1/mirrors/cdc/batches', {
+      // TODO: replace with proper fetcher
+      const res = await fetcher('/api/v1/mirrors/cdc/batches', {
         method: 'POST',
         cache: 'no-store',
         body: JSON.stringify(req),

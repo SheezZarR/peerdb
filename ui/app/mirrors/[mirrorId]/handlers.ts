@@ -7,7 +7,8 @@ import {
 export async function getMirrorState(
   flow_job_name: string
 ): Promise<MirrorStatusResponse> {
-  const res = await fetch('/api/v1/mirrors/status', {
+  // TODO: replace with proper fetcher
+  const res = await fetcher('/api/v1/mirrors/status', {
     method: 'POST',
     body: JSON.stringify({
       flow_job_name,
@@ -36,7 +37,7 @@ export async function changeFlowState(
     dropMirrorStats: dropStats ?? false,
     skipDestinationDrop: false,
   };
-  return fetch('/api/v1/mirrors/state_change', {
+  return fetcher('/api/v1/mirrors/state_change', {
     method: 'POST',
     body: JSON.stringify(req),
     cache: 'no-store',

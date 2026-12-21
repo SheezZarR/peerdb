@@ -1,25 +1,29 @@
 import { SupabaseListProjectsResponse } from '@/app/dto/PeersDTO';
+import { fetcher } from '@/app/utils/fetcher'
 import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   const params = await request.json();
-  const supaResponse = await fetch('https://api.supabase.com/v1/oauth/token', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-      Accept: 'application/json',
-      Authorization: `Basic ${btoa(
-        `${process.env.SUPABASE_ID}:${process.env.SUPABASE_SECRET}`
-      )}`,
-    },
-    body: new URLSearchParams({
-      grant_type: 'authorization_code',
-      code: params.code,
-      redirect_uri: process.env.SUPABASE_REDIRECT ?? '',
-    }),
-  });
+  const supaResponse = await fetcher(
+    'https://api.supabase.com/v1/oauth/token', 
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        Accept: 'application/json',
+        Authorization: `Basic ${btoa(
+          `${process.env.SUPABASE_ID}:${process.env.SUPABASE_SECRET}`
+        )}`,
+      },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: params.code,
+        redirect_uri: process.env.SUPABASE_REDIRECT ?? '',
+      }),
+    }
+  );
   if (!supaResponse.ok) {
     const err = await supaResponse.text();
     return new Response(err, { status: supaResponse.status });

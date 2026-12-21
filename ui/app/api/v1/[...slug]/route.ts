@@ -1,19 +1,20 @@
+import { fetcherFlowApi } from '@/app/utils/swr'
 import { GetFlowHttpAddressFromEnv } from '@/rpc/http';
 import { NextRequest } from 'next/server';
+
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ slug: string[] }> }
 ) {
   const params = await context.params;
-  const flowServiceAddr = GetFlowHttpAddressFromEnv();
-  let url = `${flowServiceAddr}/v1/${params.slug
+  let url = `/v1/${params.slug
     .map((x) => encodeURIComponent(x))
     .join('/')}`;
   if (request.nextUrl.searchParams?.size) {
     url += `?${request.nextUrl.searchParams}`;
   }
-  return fetch(url, {
+  return fetcherFlowApi(url, {
     cache: 'no-store',
   });
 }
@@ -23,9 +24,8 @@ export async function POST(
   context: { params: Promise<{ slug: string[] }> }
 ) {
   const params = await context.params;
-  const flowServiceAddr = GetFlowHttpAddressFromEnv();
-  return fetch(
-    `${flowServiceAddr}/v1/${params.slug
+  return fetcherFlowApi(
+    `/v1/${params.slug
       .map((x) => encodeURIComponent(x))
       .join('/')}`,
     {
@@ -42,14 +42,13 @@ export async function DELETE(
   context: { params: Promise<{ slug: string[] }> }
 ) {
   const params = await context.params;
-  const flowServiceAddr = GetFlowHttpAddressFromEnv();
-  let url = `${flowServiceAddr}/v1/${params.slug
+  let url = `/v1/${params.slug
     .map((x) => encodeURIComponent(x))
     .join('/')}`;
   if (request.nextUrl.searchParams?.size) {
     url += `?${request.nextUrl.searchParams}`;
   }
-  return fetch(url, {
+  return fetcherFlowApi(url, {
     method: 'DELETE',
     cache: 'no-store',
   });

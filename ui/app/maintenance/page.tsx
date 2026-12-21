@@ -1,7 +1,7 @@
 'use client';
 
 import { Configuration } from '@/app/config/config';
-import { fetcher } from '@/app/utils/swr';
+import { fetcher } from '../utils/fetcher'
 import SidebarComponent from '@/components/SidebarComponent';
 import { Duration } from '@/grpc_generated/google/protobuf/duration';
 import {
@@ -212,8 +212,8 @@ function SkipSnapshotWaitSection() {
       const request: SkipSnapshotWaitFlowsRequest = {
         flowNames: [flowName.trim()],
       };
-
-      const response = await fetch(
+      // TODO: replace with proper fetcher
+      const response = await fetcher(
         '/api/v1/instance/maintenance/skip-snapshot-wait',
         {
           method: 'POST',

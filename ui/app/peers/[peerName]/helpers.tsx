@@ -1,3 +1,4 @@
+import { fetcher } from '@/app/utils/fetcher'
 import { PeerSlotResponse, PeerStatResponse } from '@/grpc_generated/route';
 import { Label } from '@/lib/Label';
 import Link from 'next/link';
@@ -11,7 +12,8 @@ function getFlowName(slotName: string) {
 
 export async function getStatData(peerName: string) {
   try {
-    const peerStats: PeerStatResponse = await fetch(
+    // TODO: replace with proper fetcher
+    const peerStats: PeerStatResponse = await fetcher(
       `/api/v1/peers/stats/${peerName}`,
       { cache: 'no-store' }
     ).then((res) => res.json());
@@ -24,7 +26,7 @@ export async function getStatData(peerName: string) {
 
 export async function getSlotData(peerName: string) {
   try {
-    const peerSlots: PeerSlotResponse = await fetch(
+    const peerSlots: PeerSlotResponse = await fetcher(
       `/api//v1/peers/slots/${peerName}`,
       { cache: 'no-store' }
     ).then((res) => res.json());

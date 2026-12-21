@@ -31,6 +31,7 @@ import {
   tablesSelectedCalloutHeaderStyle,
   tablesSelectedCalloutStyle,
 } from '../styles/edit.styles';
+import { fetcher } from '@/app/utils/fetcher'
 
 type EditMirrorProps = {
   mirrorId: string;
@@ -89,6 +90,7 @@ function configFromState(res: MirrorStatusResponse): CDCFlowConfigUpdate {
       res.cdcStatus?.config?.idleTimeoutSeconds || defaultIdleTimeout,
     additionalTables: [],
     removedTables: [],
+    resyncTables: [],
     updatedEnv: {},
     removedEnv: [],
     snapshotNumRowsPerPartition:
@@ -190,7 +192,9 @@ export default function EditMirror({
         dropMirrorStats: false,
         skipDestinationDrop: false,
       };
-      const res = await fetch('/api/v1/mirrors/state_change', {
+
+      // TODO: replace with proper fetcher
+      const res = await fetcher('/api/v1/mirrors/state_change', {
         method: 'POST',
         body: JSON.stringify(req),
         cache: 'no-store',

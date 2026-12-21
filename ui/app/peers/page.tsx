@@ -14,7 +14,7 @@ import { ProgressCircle } from '@/lib/ProgressCircle';
 import NewButton from '@/components/NewButton';
 import { ListPeersResponse } from '@/grpc_generated/route';
 import useSWR from 'swr';
-import { fetcher } from '../utils/swr';
+import { fetcher } from '../utils/fetcher'
 
 export default function Peers() {
   const { data: peers, isLoading } = useSWR<ListPeersResponse>(
