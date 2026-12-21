@@ -1,5 +1,5 @@
 'use client';
-import { fetcher } from '@/app/utils/swr';
+import { fetcher } from '@/app/utils/fetcher';
 import TitleCase from '@/app/utils/titlecase';
 import { Badge } from '@/lib/Badge';
 import { Button } from '@/lib/Button/Button';

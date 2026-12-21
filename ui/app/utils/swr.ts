@@ -7,8 +7,7 @@ export async function fetcherFlowApi(...args: [any]) {
   
   const [requestedUrl, ...rest] = args
   addr = addr + requestedUrl
-
-  return await fetcher([addr, ...rest])
+  return await fetcher(addr, ...rest)
 }
 
 
