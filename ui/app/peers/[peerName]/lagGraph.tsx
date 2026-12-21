@@ -96,7 +96,6 @@ export default function LagGraph({ peerName }: LagGraphProps) {
 
     setLoading(true);
     try {
-      // TODO: replace with proper fetcher
       const pointsRes = await fetcher(`/api/v1/peers/slots/lag_history`, {
         method: 'POST',
         cache: 'no-store',

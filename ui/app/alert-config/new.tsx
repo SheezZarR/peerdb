@@ -222,7 +222,6 @@ export function NewConfig(alertProps: AlertConfigProps) {
       },
     };
 
-    // TODO: replace with proper fetcher
     startTransition(async () => {
       const createRes = await fetcher(
         '/api/v1/alerts/config', 

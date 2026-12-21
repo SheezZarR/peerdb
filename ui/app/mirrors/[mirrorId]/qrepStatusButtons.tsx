@@ -10,7 +10,6 @@ export default function QrepStatusButtons({ mirrorId }: { mirrorId: string }) {
   const [pending, start] = useTransition();
   const { refresh } = useRouter();
 
-  // TODO: replace with proper fetcher
   const setFlowState = (requestedFlowState: FlowStatus) =>
     start(async () => {
       const res = await fetcher('/api/v1/mirrors/state_change', {

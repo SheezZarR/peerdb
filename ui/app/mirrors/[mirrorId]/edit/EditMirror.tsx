@@ -193,7 +193,6 @@ export default function EditMirror({
         skipDestinationDrop: false,
       };
 
-      // TODO: replace with proper fetcher
       const res = await fetcher('/api/v1/mirrors/state_change', {
         method: 'POST',
         body: JSON.stringify(req),

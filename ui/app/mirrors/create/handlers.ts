@@ -266,7 +266,6 @@ export async function handleCreateCDC(
     notifyErr(err);
     return;
   }
-  // TODO: replace with proper fetcher
   const res = await fetcher('/api/v1/flows/cdc/create', {
     method: 'POST',
     body: JSON.stringify({

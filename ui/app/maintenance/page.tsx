@@ -212,7 +212,6 @@ function SkipSnapshotWaitSection() {
       const request: SkipSnapshotWaitFlowsRequest = {
         flowNames: [flowName.trim()],
       };
-      // TODO: replace with proper fetcher
       const response = await fetcher(
         '/api/v1/instance/maintenance/skip-snapshot-wait',
         {

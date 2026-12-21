@@ -54,7 +54,6 @@ export default function ColumnDisplayModal({
             throw new Error('Invalid table identifier format');
           }
           
-          // TODO: replace with proper fetcher
           const response: TableColumnsResponse = await fetcher(
             `/api/v1/peers/columns?peer_name=${encodeURIComponent(
               sourcePeerName

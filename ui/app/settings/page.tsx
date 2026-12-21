@@ -105,7 +105,6 @@ function DynamicSettingItem({
       return;
     }
     const updatedSetting = { ...setting, value: newValue };
-    // TODO: replace with proper fetcher
     await fetcher('/api/v1/dynamic_settings', {
       method: 'POST',
       body: JSON.stringify(updatedSetting),

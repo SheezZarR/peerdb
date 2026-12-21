@@ -67,7 +67,6 @@ export default function LagGraph({ mirrorName }: LagGraphProps) {
     string,
     TimeAggregateType,
   ]) => {
-    // TODO: replace with proper fetcher
     const res = await swrFetcher('/api/v1/mirrors/cdc/lag_graph', {
       method: 'POST',
       cache: 'no-store',

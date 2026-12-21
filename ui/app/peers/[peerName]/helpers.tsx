@@ -12,7 +12,6 @@ function getFlowName(slotName: string) {
 
 export async function getStatData(peerName: string) {
   try {
-    // TODO: replace with proper fetcher
     const peerStats: PeerStatResponse = await fetcher(
       `/api/v1/peers/stats/${peerName}`,
       { cache: 'no-store' }

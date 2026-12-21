@@ -67,7 +67,6 @@ export function SyncStatusTable({ mirrorName }: SyncStatusTableProps) {
         afterId: afterId,
         ascending,
       };
-      // TODO: replace with proper fetcher
       const res = await fetcher('/api/v1/mirrors/cdc/batches', {
         method: 'POST',
         cache: 'no-store',

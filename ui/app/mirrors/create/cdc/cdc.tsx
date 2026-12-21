@@ -58,7 +58,6 @@ export default function CDCConfigForm({
   };
 
   const getScriptingEnabled = async () => {
-    // TODO: replace with proper fetcher
     const response = await fetcher('/api/mirror-types/validation/scripting');
     const data = await response.json();
     setScriptingEnabled(data);

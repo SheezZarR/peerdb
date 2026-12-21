@@ -29,7 +29,6 @@ export default function Supabase() {
   );
 
   useEffect(() => {
-    // TODO: replace with proper fetcher
     fetcher('/api/supabase', {
       method: 'POST',
       body: JSON.stringify({ code: searchParams.get('code') }),
