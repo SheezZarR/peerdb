@@ -1,0 +1,34 @@
+
+
+fetcher(something, data)
+fetcherX(something, data)
+
+
+
+fetcher(url, data){
+    const base = getBaseUrl()
+    
+    if base not in url:
+        url = base + url
+    
+    return await fetch()
+}
+
+fetcherX(url, data) {
+    const extendedHost = makeBasedUrl(GetFlowAPIHost())
+    return await fetcher(extendedHost + url, data)
+}
+
+- I need to organize the code differently.
+ Fetcher needs to be server and client component at the same time. The usage of a function
+
+
+
+
+
+
+
+
+
+
+
