@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { SupabaseListProjectsResponse } from '../dto/PeersDTO';
 import ProjectCard from './projectCard';
 import { ProjectListStyle, ProjectsContainerStyle } from './styles';
+import { fetcher } from '../utils/fetcher'
 
 export default function Supabase() {
   const searchParams = useSearchParams();
@@ -28,7 +29,7 @@ export default function Supabase() {
   );
 
   useEffect(() => {
-    fetch('/api/supabase', {
+    fetcher('/api/supabase', {
       method: 'POST',
       body: JSON.stringify({ code: searchParams.get('code') }),
       cache: 'no-store',

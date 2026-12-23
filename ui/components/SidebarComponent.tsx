@@ -1,7 +1,7 @@
 'use client';
 
 import { useSelectTheme } from '@/app/styles/select';
-import { fetcher } from '@/app/utils/swr';
+import { fetcher } from '@/app/utils/fetcher';
 import useLocalStorage from '@/app/utils/useLocalStorage';
 import Logout from '@/components/Logout';
 import { ThemeToggle } from '@/components/ThemeToggle';

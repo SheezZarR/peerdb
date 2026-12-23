@@ -32,6 +32,7 @@ import {
   qrepSchema,
   tableMappingSchema,
 } from './schema';
+import { fetcher } from '@/app/utils/fetcher'
 
 export function IsQueuePeer(peerType?: DBType): boolean {
   return (
@@ -354,8 +355,7 @@ export async function handleCreateCDC(
     notifyErr(err);
     return;
   }
-
-  const res = await fetch('/api/v1/flows/cdc/create', {
+  const res = await fetcher('/api/v1/flows/cdc/create', {
     method: 'POST',
     body: JSON.stringify({
       connectionConfigs: processCDCConfig(config),
@@ -446,7 +446,7 @@ export async function handleCreateQRep(
     return;
   }
 
-  const res = await fetch('/api/v1/flows/qrep/create', {
+  const res = await fetcher('/api/v1/flows/qrep/create', {
     method: 'POST',
     body: JSON.stringify({
       qrepConfig: config,
@@ -461,7 +461,7 @@ export async function handleCreateQRep(
 }
 
 export async function fetchSchemas(peer_name: string) {
-  const schemasRes: PeerSchemasResponse = await fetch(
+  const schemasRes: PeerSchemasResponse = await fetcher(
     `/api/v1/peers/schemas?peer_name=${encodeURIComponent(peer_name)}`,
     {
       cache: 'no-store',
@@ -519,7 +519,7 @@ export async function fetchTables(
   if (schemaName.length === 0) {
     return { tables: [], structuredIngestionSupported: false };
   }
-  const tablesRes: SchemaTablesResponse = await fetch(
+  const tablesRes: SchemaTablesResponse = await fetcher(
     `/api/v1/peers/tables?peerName=${encodeURIComponent(
       peerName
     )}&schema_name=${encodeURIComponent(schemaName)}&cdc_enabled=${!initialLoadOnly}`,
@@ -576,7 +576,7 @@ export async function fetchColumns(
   tableName: string
 ) {
   if (peerName?.length === 0) return [];
-  const columnsRes: TableColumnsResponse = await fetch(
+  const columnsRes: TableColumnsResponse = await fetcher(
     `/api/v1/peers/columns?peer_name=${encodeURIComponent(
       peerName
     )}&schema_name=${encodeURIComponent(schemaName)}&table_name=${encodeURIComponent(tableName)}`,
@@ -589,7 +589,7 @@ export async function fetchColumns(
 
 export async function fetchAllTables(peerName: string) {
   if (peerName?.length === 0) return [];
-  const tablesRes: AllTablesResponse = await fetch(
+  const tablesRes: AllTablesResponse = await fetcher(
     `/api/v1/peers/tables/all?peer_name=${encodeURIComponent(peerName)}`,
     {
       cache: 'no-store',
@@ -599,7 +599,7 @@ export async function fetchAllTables(peerName: string) {
 }
 
 export async function fetchAllTypeConversions(peerType: DBType) {
-  const typeConversionsRes: ColumnsTypeConversionResponse = await fetch(
+  const typeConversionsRes: ColumnsTypeConversionResponse = await fetcher(
     `/api/v1/peers/columns/all_type_conversions?destination_peer_type=${encodeURIComponent(peerType)}`,
     {
       cache: 'no-store',
@@ -619,7 +619,7 @@ export async function handleValidateCDC(
     notifyErr(err);
     return;
   }
-  const statusRes = await fetch('/api/v1/mirrors/cdc/validate', {
+  const statusRes = await fetcher('/api/v1/mirrors/cdc/validate', {
     method: 'POST',
     body: JSON.stringify({
       connectionConfigs: processCDCConfig(config),
@@ -634,7 +634,7 @@ export async function handleValidateCDC(
 }
 
 export async function fetchPublications(peerName: string) {
-  const publicationsRes: PeerPublicationsResponse = await fetch(
+  const publicationsRes: PeerPublicationsResponse = await fetcher(
     `/api/v1/peers/publications?peer_name=${encodeURIComponent(peerName)}`,
     {
       cache: 'no-store',

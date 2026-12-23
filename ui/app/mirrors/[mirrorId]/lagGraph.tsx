@@ -1,6 +1,10 @@
 'use client';
 import { useSelectTheme } from '@/app/styles/select';
 import { formatGraphLabel, timeOptions } from '@/app/utils/graph';
+<<<<<<< HEAD
+import { fetcher as swrFetcher } from '@/app/utils/fetcher'
+=======
+>>>>>>> main
 import { LagGraphResponse, TimeAggregateType } from '@/grpc_generated/route';
 import { useTheme } from '@/lib/AppTheme';
 import { BarLoader } from '@/lib/BarLoader';
@@ -66,7 +70,7 @@ export default function LagGraph({ mirrorName }: LagGraphProps) {
     string,
     TimeAggregateType,
   ]) => {
-    const res = await fetch('/api/v1/mirrors/cdc/lag_graph', {
+    const res = await swrFetcher('/api/v1/mirrors/cdc/lag_graph', {
       method: 'POST',
       cache: 'no-store',
       body: JSON.stringify({ flowJobName: mirrorName, aggregateType }),

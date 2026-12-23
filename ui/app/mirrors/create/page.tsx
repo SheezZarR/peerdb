@@ -1,10 +1,9 @@
 import { ListPeersResponse } from '@/grpc_generated/route';
-import { GetFlowHttpAddressFromEnv } from '@/rpc/http';
 import CreateMirrors from './CreateMirrors';
+import { fetcherFlowApi } from '@/app/utils/swr'
 
 function fetchPeers(): Promise<ListPeersResponse> {
-  const addr = GetFlowHttpAddressFromEnv();
-  return fetch(`${addr}/v1/peers/list`, { cache: 'no-store' }).then((res) =>
+  return fetcherFlowApi(`/v1/peers/list`, { cache: 'no-store' }).then((res) =>
     res.json()
   );
 }

@@ -1,4 +1,13 @@
-export async function fetcher(...args: [any]) {
-  const res = await fetch(...args);
-  return res.json();
+import { GetFlowHttpAddressFromEnv } from '@/rpc/http'
+import { conditionalPrependBasePath } from './fetch-utils'
+import { fetcher } from './fetcher'
+
+export async function fetcherFlowApi(...args: [any]) {
+  let addr = conditionalPrependBasePath(GetFlowHttpAddressFromEnv())
+  
+  const [requestedUrl, ...rest] = args
+  addr = addr + requestedUrl
+  return await fetcher(addr, ...rest)
 }
+
+

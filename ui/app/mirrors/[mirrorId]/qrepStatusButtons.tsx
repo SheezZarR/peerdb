@@ -1,5 +1,6 @@
 'use client';
 import { notifyErr } from '@/app/utils/notify';
+import { fetcher } from '@/app/utils/fetcher'
 import { FlowStatus } from '@/grpc_generated/flow';
 import { Button } from '@/lib/Button';
 import { useRouter } from 'next/navigation';
@@ -11,7 +12,7 @@ export default function QrepStatusButtons({ mirrorId }: { mirrorId: string }) {
 
   const setFlowState = (requestedFlowState: FlowStatus) =>
     start(async () => {
-      const res = await fetch('/api/v1/mirrors/state_change', {
+      const res = await fetcher('/api/v1/mirrors/state_change', {
         method: 'POST',
         cache: 'no-store',
         body: JSON.stringify({

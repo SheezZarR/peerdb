@@ -32,6 +32,7 @@ import {
 import DDLCaptureScript from './ddlCaptureScript';
 import CDCField from './fields';
 import TablePicker from './tablemapping';
+import { fetcher } from '@/app/utils/fetcher'
 
 interface MirrorConfigProps {
   settings: MirrorSetting[];
@@ -62,7 +63,7 @@ export default function CDCConfigForm({
   };
 
   const getScriptingEnabled = async () => {
-    const response = await fetch('/api/mirror-types/validation/scripting');
+    const response = await fetcher('/api/mirror-types/validation/scripting');
     const data = await response.json();
     setScriptingEnabled(data);
   };

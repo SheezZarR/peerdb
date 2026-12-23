@@ -1,5 +1,5 @@
 'use client';
-import { fetcher } from '@/app/utils/swr';
+import { fetcher } from '@/app/utils/fetcher'
 import { CDCTableTotalCountsResponse } from '@/grpc_generated/route';
 import useSWR from 'swr';
 import CdcGraph from './cdcGraph';

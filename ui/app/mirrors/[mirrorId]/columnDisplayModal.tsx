@@ -17,6 +17,7 @@ import {
   ColumnRow,
   ExcludedColumnNote,
 } from './styles/columnDisplayModal.styles';
+import { fetcher } from '@/app/utils/fetcher'
 
 interface ColumnDisplayModalProps {
   isOpen: boolean;
@@ -52,8 +53,8 @@ export default function ColumnDisplayModal({
           if (!schemaName || !tableName) {
             throw new Error('Invalid table identifier format');
           }
-
-          const response: TableColumnsResponse = await fetch(
+          
+          const response: TableColumnsResponse = await fetcher(
             `/api/v1/peers/columns?peer_name=${encodeURIComponent(
               sourcePeerName
             )}&schema_name=${encodeURIComponent(schemaName)}&table_name=${encodeURIComponent(tableName)}`,
