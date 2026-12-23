@@ -7,7 +7,6 @@ export async function fetcher(...args: [any]) {
   }
 
   let [reqUrl, ...rest] = args
-  console.log('Request url', reqUrl)
   const finalUrl = conditionalPrependBasePath(reqUrl)
   const res = await fetch(finalUrl, ...rest)
 
