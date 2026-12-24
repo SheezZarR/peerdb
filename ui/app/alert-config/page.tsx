@@ -12,7 +12,7 @@ import { PulseLoader } from 'react-spinners';
 import { useTheme as useStyledTheme } from 'styled-components';
 import useSWR from 'swr';
 import { tableStyle } from '../peers/[peerName]/style';
-import { fetcher } from '../utils/swr';
+import { fetcher } from '../utils/fetcher';
 import { AlertConfigProps, NewConfig, ServiceType } from './new';
 import { secretFieldsByServiceType } from './validation';
 

@@ -1,6 +1,6 @@
 'use client';
 import { MirrorType } from '@/app/dto/MirrorsDTO';
-import { fetcher } from '@/app/utils/swr';
+import { fetcher } from '@/app/utils/fetcher';
 import { Badge } from '@/lib/Badge';
 import { Label } from '@/lib/Label';
 import { RowWithRadiobutton } from '@/lib/Layout';

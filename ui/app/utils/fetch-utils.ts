@@ -1,4 +1,4 @@
-import { GetBasePathFromConfig } from '@/rpc/http-client'
+import { GetBasePathFromConfig } from '@/rpc/base-path'
 
 
 export function conditionalPrependBasePath(url: string) {

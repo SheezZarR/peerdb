@@ -9,7 +9,7 @@ import { Panel } from '@/lib/Panel';
 import { ProgressCircle } from '@/lib/ProgressCircle';
 import Link from 'next/link';
 import useSWR from 'swr';
-import { fetcher } from '../utils/swr';
+import { fetcher } from '../utils/fetcher';
 import { CDCFlows, QRepFlows } from './tables';
 
 export default function Mirrors() {

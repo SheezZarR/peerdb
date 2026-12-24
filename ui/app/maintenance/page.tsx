@@ -1,7 +1,6 @@
 'use client';
 
 import { Configuration } from '@/app/config/config';
-import { fetcher } from '@/app/utils/swr';
 import SidebarComponent from '@/components/SidebarComponent';
 import { Duration } from '@/grpc_generated/google/protobuf/duration';
 import {
@@ -34,6 +33,7 @@ import {
   StatusIcon,
   StatusRow,
 } from './styles';
+import { fetcher } from '../utils/fetcher'
 
 const phaseDisplayNames: Record<MaintenancePhase, string> = {
   [MaintenancePhase.MAINTENANCE_PHASE_START_MAINTENANCE]: 'Start Maintenance',

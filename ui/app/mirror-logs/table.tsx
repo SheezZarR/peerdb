@@ -6,7 +6,7 @@ import { ListMirrorNamesResponse } from '@/grpc_generated/route';
 import { ProgressCircle } from '@/lib/ProgressCircle';
 import ReactSelect from 'react-select';
 import useSWR from 'swr';
-import { fetcher } from '../utils/swr';
+import { fetcher } from '../utils/fetcher';
 import useLocalStorage from '../utils/useLocalStorage';
 
 export default function LogsView() {

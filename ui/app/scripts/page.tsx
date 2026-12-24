@@ -4,7 +4,7 @@ import { GetScriptsResponse } from '@/grpc_generated/route';
 import { Label } from '@/lib/Label/Label';
 import Link from 'next/link';
 import useSWR from 'swr';
-import { fetcher } from '../utils/swr';
+import { fetcher } from '../utils/fetcher';
 import ScriptsTable from './list';
 
 export default function ScriptsPage() {
