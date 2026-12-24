@@ -50,7 +50,7 @@ export default function Supabase() {
             }
           });
         } else {
-          res.text().then((text) => setError(text));
+          res.text().then((text: any) => setError(text));
         }
       },
       (err) => {

@@ -106,6 +106,7 @@ function configFromState(res: MirrorStatusResponse): CDCFlowConfigUpdate {
       defaultSnapshotNumTablesInParallel,
     skipInitialSnapshotForTableAdditions: false,
     queryCdc: undefined,
+    resyncTables: []
   };
 }
 
