@@ -1,5 +1,6 @@
 'use client';
 import { useState } from 'react';
+import { fetcher } from '../utils/fetcher'
 
 export default function RestPage() {
   const [method, setMethod] = useState('POST');
@@ -34,7 +35,7 @@ export default function RestPage() {
         type='button'
         value='fetch'
         onClick={() =>
-          fetch(url, {
+          fetcher(url, {
             method: method,
             body: body,
           })

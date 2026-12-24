@@ -213,7 +213,7 @@ function SkipSnapshotWaitSection() {
         flowNames: [flowName.trim()],
       };
 
-      const response = await fetch(
+      const response = await fetcher(
         '/api/v1/instance/maintenance/skip-snapshot-wait',
         {
           method: 'POST',

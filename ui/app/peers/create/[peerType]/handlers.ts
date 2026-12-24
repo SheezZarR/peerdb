@@ -40,6 +40,7 @@ import {
   s3Schema,
   sfSchema,
 } from './schema';
+import { fetcher } from '@/app/utils/fetcher'
 
 function constructPeer(
   name: string,
@@ -125,7 +126,7 @@ function constructPeer(
 }
 
 async function GetClickHouseAllowedDomains(): Promise<string[]> {
-  const response = await fetch('/api/peer-types/validation/clickhouse', {
+  const response = await fetcher('/api/peer-types/validation/clickhouse', {
     method: 'GET',
     cache: 'force-cache',
   });
@@ -230,7 +231,7 @@ export async function handleValidate(
   const validateReq: ValidatePeerRequest = {
     peer: constructPeer(name!, type, config),
   };
-  const valid: ValidatePeerResponse = await fetch('/api/v1/peers/validate', {
+  const valid: ValidatePeerResponse = await fetcher('/api/v1/peers/validate', {
     method: 'POST',
     body: JSON.stringify(validateReq),
     cache: 'no-store',
@@ -264,7 +265,7 @@ export async function handleCreate(
     allowUpdate: true,
     disableValidation: false,
   };
-  const createdPeer: CreatePeerResponse = await fetch('/api/v1/peers/create', {
+  const createdPeer: CreatePeerResponse = await fetcher('/api/v1/peers/create', {
     method: 'POST',
     body: JSON.stringify(req),
     cache: 'no-store',

@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Line } from 'react-chartjs-2';
 import ReactSelect from 'react-select';
 import useSWR from 'swr';
+import { fetcher as fetcherBasePathed } from '@/app/utils/fetcher';
 
 const toSeconds = (ms: number | null | undefined) =>
   ms == null ? null : ms / 1000;
@@ -66,7 +67,7 @@ export default function LagGraph({ mirrorName }: LagGraphProps) {
     string,
     TimeAggregateType,
   ]) => {
-    const res = await fetch('/api/v1/mirrors/cdc/lag_graph', {
+    const res = await fetcherBasePathed('/api/v1/mirrors/cdc/lag_graph', {
       method: 'POST',
       cache: 'no-store',
       body: JSON.stringify({ flowJobName: mirrorName, aggregateType }),

@@ -16,6 +16,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Line } from 'react-chartjs-2';
 import ReactSelect from 'react-select';
 import { getSlotData } from './helpers';
+import { fetcher } from '@/app/utils/fetcher'
 
 type LagGraphProps = {
   peerName: string;
@@ -95,7 +96,7 @@ export default function LagGraph({ peerName }: LagGraphProps) {
 
     setLoading(true);
     try {
-      const pointsRes = await fetch(`/api/v1/peers/slots/lag_history`, {
+      const pointsRes = await fetcher(`/api/v1/peers/slots/lag_history`, {
         method: 'POST',
         cache: 'no-store',
         body: JSON.stringify({

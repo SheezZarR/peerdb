@@ -31,6 +31,7 @@ import {
   tablesSelectedCalloutHeaderStyle,
   tablesSelectedCalloutStyle,
 } from '../styles/edit.styles';
+import { fetcher } from '@/app/utils/fetcher'
 
 type EditMirrorProps = {
   mirrorId: string;
@@ -190,7 +191,7 @@ export default function EditMirror({
         dropMirrorStats: false,
         skipDestinationDrop: false,
       };
-      const res = await fetch('/api/v1/mirrors/state_change', {
+      const res = await fetcher('/api/v1/mirrors/state_change', {
         method: 'POST',
         body: JSON.stringify(req),
         cache: 'no-store',

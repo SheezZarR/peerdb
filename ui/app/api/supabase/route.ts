@@ -1,11 +1,12 @@
 import { SupabaseListProjectsResponse } from '@/app/dto/PeersDTO';
+import { fetcher } from '@/app/utils/fetcher'
 import { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: NextRequest) {
   const params = await request.json();
-  const supaResponse = await fetch('https://api.supabase.com/v1/oauth/token', {
+  const supaResponse = await fetcher('https://api.supabase.com/v1/oauth/token', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
@@ -27,7 +28,7 @@ export async function POST(request: NextRequest) {
 
   const supaResult = await supaResponse.json();
   const accessToken = supaResult.access_token;
-  const projectsResponse = await fetch('https://api.supabase.com/v1/projects', {
+  const projectsResponse = await fetcher('https://api.supabase.com/v1/projects', {
     headers: { Authorization: `Bearer ${accessToken}` },
   });
   if (!projectsResponse.ok) {

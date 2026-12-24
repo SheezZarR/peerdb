@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bar } from 'react-chartjs-2';
 import ReactSelect from 'react-select';
 import useSWR from 'swr';
+import { fetcher as fetcherBasePathed } from '@/app/utils/fetcher';
 
 const CdcSyncingLoader = () => {
   return (
@@ -82,7 +83,7 @@ export default function CdcGraph({ mirrorName }: CdcGraphProps) {
       flowJobName: mirrorName,
       aggregateType,
     };
-    const res = await fetch('/api/v1/mirrors/cdc/graph', {
+    const res = await fetcherBasePathed('/api/v1/mirrors/cdc/graph', {
       method: 'POST',
       cache: 'no-store',
       body: JSON.stringify(req),
