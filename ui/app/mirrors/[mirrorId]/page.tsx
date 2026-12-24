@@ -1,12 +1,11 @@
 import { MirrorStatusResponse } from '@/grpc_generated/route';
-import { GetFlowHttpAddressFromEnv } from '@/rpc/http';
 import ViewMirror from './ViewMirror';
+import { fetcherFlowApi } from '@/app/utils/swr'
 
 async function getMirrorState(
   flowJobName: string
 ): Promise<MirrorStatusResponse> {
-  const addr = GetFlowHttpAddressFromEnv();
-  const res = await fetch(`${addr}/v1/mirrors/status`, {
+  const res = await fetcherFlowApi(`/v1/mirrors/status`, {
     method: 'POST',
     cache: 'no-store',
     body: JSON.stringify({
